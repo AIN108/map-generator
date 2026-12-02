@@ -7,13 +7,13 @@ import { convexHull, insideAroundOrigin, localToWorld, rectCorners, ribbon, segm
 import { isPlace, NOTE_COLORS, numberMap, type Building } from "./layout.ts";
 import type { Face, Model, P3 } from "./model.ts";
 import { mix, raw, shade, tone, type Palette, type RGB } from "./palette.ts";
-import { cellHash, createNoise2D, fbm, subRng } from "./rng.ts";
+import { cellHash, createNoise2D, fbm, posHash, subRng } from "./rng.ts";
 import type { Scene, Tree } from "./scene.ts";
 import { PATH_WIDTH } from "./roads.ts";
 import { CAMPUS_ROAD_WIDTH, riverY } from "./site.ts";
 
 export type Cmd =
-  | { k: "fill"; paths: Float32Array[]; fill: string; stroke?: string; lw?: number; evenodd?: boolean }
+  | { k: "fill"; paths: Float32Array[]; fill: string; stroke?: string; lw?: number; evenodd?: boolean; smooth?: boolean }
   | { k: "line"; paths: Float32Array[]; stroke: string; lw: number; dash?: number[]; cap?: CanvasLineCap }
   | { k: "trees"; data: Float32Array; n: number }
   | { k: "ellipses"; data: Float32Array; fill: string }
@@ -108,6 +108,9 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
     flush();
   }
 
+  // ── 도시 바닥·거리 ──
+  for (const g of scene.cityGround) fill([flat(g)], tone(pal, pal.cityGround));
+  // 강은 도시 바닥 위, 거리(다리) 아래에
   // ── 강 (강변형) ──
   if (site.water && real) {
     const w = site.water, hw = w.width / 2;
@@ -125,8 +128,6 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
     line([flat(w.pts)], tone(pal, pal.waterLight), 1.6, { dash: [18, 26] });
   }
 
-  // ── 도시 바닥·거리 ──
-  for (const g of scene.cityGround) fill([flat(g)], tone(pal, pal.cityGround));
   const streetPaths = scene.streets.map((s) => flat(ribbon(s.pts, s.width / 2 + 2.5)));
   fill(streetPaths, tone(pal, mix(pal.cityGround, [236, 234, 228], 0.5)));
   fill(scene.streets.map((s) => flat(ribbon(s.pts, s.width / 2))), tone(pal, pal.road, 0.92));
@@ -445,11 +446,6 @@ function hashCmds(cmds: readonly Cmd[]): string {
 
 export const treeHeight = (t: Tree): number => t.r * (t.kind === 1 ? 1.5 : 1.25) + 1.2;
 
-/** 자리로 정해지는 [0, 1) 난수 (실사 장식용: 같은 자리는 언제나 같은 값) */
-const posHash = (x: number, y: number, k = 0): number => {
-  const v = Math.sin(x * 12.9898 + y * 78.233 + k * 37.719) * 43758.5453;
-  return v - Math.floor(v);
-};
 /** 실사: 나무마다 수관 크기를 조금씩 다르게 (0.82~1.18배) */
 const treeJitter = (t: Tree): number => 0.82 + 0.36 * posHash(t.x, t.y, 3);
 
@@ -512,7 +508,8 @@ function realGround(scene: Scene, pal: Palette, seed: string, cmds: Cmd[], flat:
       buckets[b].push(flat(pts));
     }
   }
-  buckets.forEach((paths, b) => { if (paths.length) cmds.push({ k: "fill", paths, fill: tone(pal, tones[b], 1, b === 4 ? 0.4 : 0.5) }); });
+  // 꼭짓점 사이를 곡선으로 이어 칠한다 (확대해도 각진 다각형으로 보이지 않게)
+  buckets.forEach((paths, b) => { if (paths.length) cmds.push({ k: "fill", paths, fill: tone(pal, tones[b], 1, b === 4 ? 0.36 : 0.45), smooth: true }); });
 }
 
 // ── 지형과 산 숲 ────────────────────────────────────────────────────

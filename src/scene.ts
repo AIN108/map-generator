@@ -361,6 +361,12 @@ export function deriveScene(
   };
 }
 
+/** (x, y)가 강물(둘레 pad m 포함) 위인가. 강이 없으면 false */
+function onRiver(site: Site, x: number, y: number, pad: number): boolean {
+  const wy = riverY(site, x);
+  return wy !== undefined && Math.abs(y - wy) < site.water!.width / 2 + pad;
+}
+
 /** 배치와 무관한 주변(도시 블록·거리·가로수). 시드·주변·시점이 같으면 다시 쓰도록 따로 만든다. */
 export interface Surroundings { streets: Road[]; city: CityBox[]; cityGround: Poly[]; trees: Tree[] }
 
@@ -381,6 +387,7 @@ export function makeSurroundings(site: Site, seed: string, surround: Surround, c
       for (const side of [1, -1]) {
         const p: Vec2 = [pts[i][0] - t[1] * side * (s.width / 2 + 2.5), pts[i][1] + t[0] * side * (s.width / 2 + 2.5)];
         if (Math.hypot(p[0] / (site.rx + 70), p[1] / (site.ry + 70)) < 1.04) continue;
+        if (onRiver(site, p[0], p[1], 6)) continue; // 다리 위에는 가로수를 심지 않는다
         trees.push({ x: p[0], y: p[1], z: 0, r: 2.6, kind: 3, c: hashA(i * 7 + (side > 0 ? 3 : 5)) });
       }
     }
@@ -441,6 +448,8 @@ function makeCity(
   const firstY = surround === "city" ? Math.floor((top - offY) / by) * by + offY : offY + by;
   for (let y = firstY; y < bottom; y += by) {
     if (Math.abs(y - site.arterialY) < 30) continue;
+    // 강과 겹치는 동서 거리는 내지 않는다 (남북 거리는 다리로 건넌다)
+    if (site.water && site.water.pts.some((p, i, a) => i + 1 < a.length && p[0] < x1 && a[i + 1][0] > x0 && onRiver(site, p[0], y, 14))) continue;
     streets.push({ kind: "street", pts: [[x0, y], [x1, y]], width: 12 });
   }
   // 블록 → 필지 → 건물
@@ -467,6 +476,8 @@ function makeCity(
           const distC = Math.hypot(cx, cy - site.arterialY);
           const tall = Math.max(0, 1 - distC / 1800);
           const floors = 3 + Math.floor(Math.pow(hashH(k++), 2.2) * (6 + 16 * tall));
+          // 강 위에는 짓지 않는다 (난수를 다 쓴 뒤에 걸러, 강이 없는 곳의 건물은 그대로 둔다)
+          if (onRiver(site, cx, cy, d / 2 + 10) || onRiver(site, cx - w / 2, cy, d / 2 + 10) || onRiver(site, cx + w / 2, cy, d / 2 + 10)) continue;
           city.push({ x: cx, y: cy, w, d, angle: 0, h: floors * 3.3, tone: hashH(k++) });
         }
       }

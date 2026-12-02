@@ -7,6 +7,10 @@ import { buildDrawList, computeForest, type DrawList } from "../src/drawlist.ts"
 import { parseSavedFile, toSavedFile } from "../src/edit.ts";
 import { generateLayout } from "../src/layout.ts";
 import { makePalette, tone } from "../src/palette.ts";
+import { posHash } from "../src/rng.ts";
+
+/** posHash(12.5, -40.25, 3)의 값. 바뀌면 같은 시드의 실사 장식이 달라진다. */
+const POS_HASH_FIXED = 0.4228155422024429;
 import { DEFAULT_LAYERS, paint } from "../src/paint.ts";
 import { deriveScene } from "../src/scene.ts";
 import { generateSite, type CampusType } from "../src/site.ts";
@@ -26,6 +30,12 @@ test("기본 스타일 색표는 스타일을 넘기지 않았을 때와 같다"
   assert.deepEqual(makePalette("autumn", "dusk", "basic"), makePalette("autumn", "dusk"));
   assert.equal(tone(makePalette("spring", "day"), [200, 100, 50]), "rgb(200,100,50)");
   assert.notEqual(tone(makePalette("spring", "day", "real"), [200, 100, 50]), "rgb(200,100,50)", "실사는 채도를 낮춘다");
+});
+
+test("장식 난수는 정수 연산이라 값이 고정이다 (브라우저마다 같다)", () => {
+  assert.equal(posHash(12.5, -40.25, 3), POS_HASH_FIXED);
+  assert.equal(posHash(12.5, -40.25, 3), posHash(12.51, -40.24, 3), "1/16 단위로 반올림");
+  for (let i = 0; i < 1000; i++) { const v = posHash(i * 7.3, -i * 1.9, i % 5); assert.ok(v >= 0 && v < 1); }
 });
 
 test("실사: 같은 시드는 같은 그리기 목록, 다른 시드는 다른 지면", () => {

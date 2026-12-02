@@ -1,5 +1,6 @@
 // 그리기 목록을 Canvas 2D에 칠한다. 라벨·제목·범례는 확대해도 화면에서 같은 크기로 그린다.
 
+import { posHash } from "./rng.ts";
 import { isVector } from "./svg.ts";
 import { LANDMARKS, type LandmarkKind } from "./catalog.ts";
 import type { Cmd, DrawList, PointAnchor } from "./drawlist.ts";
@@ -53,6 +54,18 @@ export function paint(
   }
 }
 
+/** 닫힌 다각형을 꼭짓점을 조절점으로 하는 곡선으로 (변의 가운데를 지나는 둥근 윤곽) */
+function traceSmooth(ctx: CanvasRenderingContext2D, a: Float32Array): void {
+  const n = a.length / 2;
+  if (n < 3) return;
+  ctx.moveTo((a[(n - 1) * 2] + a[0]) / 2, (a[(n - 1) * 2 + 1] + a[1]) / 2);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    ctx.quadraticCurveTo(a[i * 2], a[i * 2 + 1], (a[i * 2] + a[j * 2]) / 2, (a[i * 2 + 1] + a[j * 2 + 1]) / 2);
+  }
+  ctx.closePath();
+}
+
 function tracePath(ctx: CanvasRenderingContext2D, a: Float32Array, close: boolean): void {
   if (a.length < 4) return;
   ctx.moveTo(a[0], a[1]);
@@ -69,7 +82,8 @@ function paintCmd(ctx: CanvasRenderingContext2D, dl: DrawList, c: Cmd): void {
   switch (c.k) {
     case "fill": {
       ctx.beginPath();
-      for (const p of c.paths) tracePath(ctx, p, true);
+      if (c.smooth) for (const p of c.paths) traceSmooth(ctx, p);
+      else for (const p of c.paths) tracePath(ctx, p, true);
       ctx.fillStyle = c.fill;
       ctx.fill(c.evenodd ? "evenodd" : "nonzero");
       if (c.stroke) {
@@ -192,12 +206,11 @@ function makeCanvas(w: number, h: number): { canvas: CanvasImageSource; ctx: Can
 /** 크기 단계: 작을수록 촘촘하게 */
 const sizeStep = (r: number): number => (r < 3 ? Math.max(0.25, Math.round(r * 4) / 4) : r < 8 ? Math.round(r * 2) / 2 : Math.round(r));
 
-/** 실사 수관 모양 번호 (자리로 정해진다) */
-const REAL_SHAPES = 4;
-const shapeOf = (x: number, y: number): number => {
-  const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
-  return Math.floor((v - Math.floor(v)) * REAL_SHAPES);
-};
+/** 실사 수관 모양 번호 (자리로 정해진다). 모양마다 스프라이트를 따로 만들므로 가짓수를 적게 둔다. */
+const REAL_SHAPES = 3;
+const shapeOf = (x: number, y: number): number => Math.floor(posHash(x, y, 11) * REAL_SHAPES);
+/** 화면에서 이보다 작은 수관(픽셀 반지름)은 모양을 나눠도 구별되지 않으므로 한 가지로 그린다 */
+const SHAPE_MIN_PX = 6;
 
 function treeSprite(kind: number, colors: string[], r: number, ps: number, shape = -1): Sprite | undefined {
   const key = `${kind}|${colors[0]}|${colors[1]}|${colors[2]}|${r}|${ps}|${shape}`;
@@ -263,12 +276,16 @@ function paintTrees(ctx: CanvasRenderingContext2D, dl: DrawList, d: Float32Array
   // 화면 1단위가 실제 몇 픽셀인지 (확대·고해상도 화면에서도 선명하게)
   const m = ctx.getTransform();
   const ps = Math.max(0.25, Math.round(Math.hypot(m.a, m.b) * 4) / 4);
+  // 화면 밖 나무는 건너뛴다 (확대했을 때 보이지 않는 나무의 스프라이트까지 만들지 않게). 변환은 이동·균일 배율뿐이다.
+  const k0 = m.a || 1, cw = ctx.canvas?.width ?? Infinity, ch = ctx.canvas?.height ?? Infinity;
+  const vx0 = -m.e / k0, vy0 = -m.f / k0, vx1 = (cw - m.e) / k0, vy1 = (ch - m.f) / k0;
   for (let i = 0; i < n; i++) {
     const x = d[i * S], y = d[i * S + 1], r = d[i * S + 2];
+    if (x + r < vx0 || x - r > vx1 || y + r * 1.3 < vy0 || y - r * 1.3 > vy1) continue;
     const ci = d[i * S + 3], group = d[i * S + 4];
     const colors = dl.treeColors[ci][group] ?? dl.treeColors[ci][0];
     const rq = sizeStep(r);
-    const sp = treeSprite(ci % 4, colors, rq, ps, real && ci % 4 !== 1 ? shapeOf(x, y) : -1);
+    const sp = treeSprite(ci % 4, colors, rq, ps, real && ci % 4 !== 1 ? (rq * ps < SHAPE_MIN_PX ? 0 : shapeOf(x, y)) : -1);
     if (!sp) continue;
     const k = r / rq / ps;
     ctx.drawImage(sp.img, x - sp.ox * k, y - sp.oy * k, sp.w * k, sp.h * k);

@@ -1999,7 +1999,8 @@ function openSaved(parsed: SavedFile): void {
     surround: SURROUNDS.find((v) => v === o.surround) ?? "forest",
     campus: CAMPUS_TYPES.find((v) => v === o.campus) ?? "classic",
     density: DENSITIES.find((v) => v === o.density) ?? "normal",
-    look: o.look === "real" ? "real" : "basic",
+    // 파일에 그림 스타일이 없으면(예전 파일·기본 스타일 파일) 지금 보는 스타일을 그대로 쓴다
+    look: o.look === "real" ? "real" : options.look,
   };
   setProgram(o.program ?? "");
   // 저장해 둔 판 목록의 객체를 편집이 건드리지 않도록 복사해서 쓴다.

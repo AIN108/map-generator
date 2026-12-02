@@ -790,6 +790,14 @@ test("그림 스타일: 실사로 바꾸면 링크에 남고 새로고침해도 
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
   assert.equal(await page.locator("#look").inputValue(), "real");
+  // 스타일이 적히지 않은 예전 파일을 열어도 지금 보는 실사를 유지한다
+  await page.setInputFiles("#importFile", {
+    name: "old.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ format: "campus-map/v1", options: { seed: "e2e-look-old", buildings: 12 }, layout: { name: "예전파일대학교", nextId: 1, landmarks: [], buildings: [] } })),
+  });
+  await page.waitForFunction(() => location.hash.includes("e2e-look-old"));
+  assert.equal(await page.locator("#look").inputValue(), "real");
+  assert.match(await page.evaluate(() => location.hash), /look=real/);
   await page.selectOption("#look", "basic");
   await page.waitForFunction(() => !location.hash.includes("look="));
   assert.deepEqual(errors, []);
@@ -844,7 +852,7 @@ test("시각 회귀: 기본·실사 대표 장면이 기준 그림과 거의 같
         }
         return { mean: sum / (p.length / 4), big: big / (p.length / 4) };
       }, [shot, ref] as const);
-      assert.ok(d.mean < 4 && d.big < 0.02, `${name}: 평균 차이 ${d.mean.toFixed(2)}, 크게 다른 점 ${(d.big * 100).toFixed(2)}%`);
+      assert.ok(d.mean < 1.5 && d.big < 0.01, `${name}: 평균 차이 ${d.mean.toFixed(2)}, 크게 다른 점 ${(d.big * 100).toFixed(2)}%`);
     }
     assert.deepEqual(errors, []);
     await ctx.close();

@@ -49,20 +49,20 @@
       "globe": 1,
       "haze": 1
     },
-    "hash": "b6f75739dd36d087"
+    "hash": "b48ebd16f3056a82"
   },
   "golden-d/20/summer/day/mid/city/river/real": {
     "buildings": 23,
-    "trees": 5853,
+    "trees": 5323,
     "kinds": {
-      "fill": 10326,
+      "fill": 9784,
       "line": 55,
       "ellipses": 8,
-      "trees": 472,
+      "trees": 456,
       "globe": 1,
       "haze": 1
     },
-    "hash": "1efb03f0c0a210d4"
+    "hash": "e060c5c6527ea88f"
   },
   "golden-b/32/winter/night/high/city/real": {
     "buildings": 34,
@@ -76,6 +76,6 @@
       "glow": 1,
       "haze": 1
     },
-    "hash": "5dcea4182966091b"
+    "hash": "32abaf526dc58897"
   }
 }
