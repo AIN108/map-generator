@@ -2,7 +2,8 @@
 // 실행: npm run test:e2e (먼저 빌드한다). CI에서는 Playwright의 Chromium을 내려받아 쓴다.
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -776,4 +777,76 @@ test("휴대폰 화면: 가로로 넘치지 않고, 건물을 고르면 선택 �
   assert.equal(await page.locator("#selBar").isVisible(), true);
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+
+test("그림 스타일: 실사로 바꾸면 링크에 남고 새로고침해도 유지, 기본 링크는 예전 모양 그대로", async () => {
+  const { ctx, page, errors } = await open("#seed=e2e-look");
+  const before = await page.evaluate(() => (document.getElementById("map") as HTMLCanvasElement).toDataURL());
+  assert.doesNotMatch(await page.evaluate(() => location.hash), /look=/);
+  await page.selectOption("#look", "real");
+  await page.waitForFunction(() => location.hash.includes("look=real"));
+  const after = await page.evaluate(() => (document.getElementById("map") as HTMLCanvasElement).toDataURL());
+  assert.notEqual(after, before, "그림이 바뀐다");
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.ready === "1");
+  assert.equal(await page.locator("#look").inputValue(), "real");
+  await page.selectOption("#look", "basic");
+  await page.waitForFunction(() => !location.hash.includes("look="));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// 시각 회귀: 대표 장면을 작게 줄인 그림을 저장된 기준 그림과 비교한다 (Chromium만, 글꼴·안티에일리어싱 차이를 허용).
+// 그림을 일부러 바꿨으면 UPDATE_VISUAL=1 npm run test:e2e 로 기준 그림을 새로 쓴다.
+const VISUAL: [string, string][] = [
+  ["basic-classic", "#seed=campus"],
+  ["real-classic", "#seed=campus&look=real"],
+  ["real-river", "#seed=campus&campus=river&look=real"],
+  ["real-grid-city", "#seed=hanbit&surround=city&campus=grid&look=real"],
+];
+const VISUAL_DIR = new URL("./visual/", import.meta.url);
+test("시각 회귀: 기본·실사 대표 장면이 기준 그림과 거의 같다", { skip: isWebKit && "WebKit은 글자 렌더링이 달라 Chromium 기준 그림과 비교하지 않는다" }, async () => {
+  await mkdir(VISUAL_DIR, { recursive: true });
+  for (const [name, hash] of VISUAL) {
+    const { ctx, page, errors } = await open(hash);
+    await page.evaluate(() => document.fonts.ready);
+    const shot = await page.evaluate(() => {
+      const c = document.getElementById("map") as HTMLCanvasElement;
+      const s = document.createElement("canvas");
+      s.width = 320;
+      s.height = 240;
+      s.getContext("2d")!.drawImage(c, 0, 0, 320, 240);
+      return s.toDataURL("image/png");
+    });
+    const file = new URL(`${name}.png`, VISUAL_DIR);
+    if (process.env.UPDATE_VISUAL === "1" || !existsSync(file)) {
+      await writeFile(file, Buffer.from(shot.split(",")[1], "base64"));
+    } else {
+      const ref = `data:image/png;base64,${(await readFile(file)).toString("base64")}`;
+      const d = await page.evaluate(async ([a, b]) => {
+        const load = async (src: string): Promise<Uint8ClampedArray> => {
+          const img = new Image();
+          img.src = src;
+          await img.decode();
+          const c = document.createElement("canvas");
+          c.width = 320;
+          c.height = 240;
+          const x = c.getContext("2d")!;
+          x.drawImage(img, 0, 0);
+          return x.getImageData(0, 0, 320, 240).data;
+        };
+        const [p, q] = await Promise.all([load(a), load(b)]);
+        let sum = 0, big = 0;
+        for (let i = 0; i < p.length; i += 4) {
+          const e = (Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2])) / 3;
+          sum += e;
+          if (e > 48) big++;
+        }
+        return { mean: sum / (p.length / 4), big: big / (p.length / 4) };
+      }, [shot, ref] as const);
+      assert.ok(d.mean < 4 && d.big < 0.02, `${name}: 평균 차이 ${d.mean.toFixed(2)}, 크게 다른 점 ${(d.big * 100).toFixed(2)}%`);
+    }
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
 });

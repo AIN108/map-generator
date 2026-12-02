@@ -389,7 +389,7 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
     cmds.push({ k: "glow", data: new Float32Array(data), color: "255,214,150" });
   }
   // ── 먼 곳 대기 원근 ──
-  cmds.push({ k: "haze", to: H * (real ? 0.38 : 0.32), color: tone(pal, pal.haze) });
+  cmds.push({ k: "haze", to: H * (real ? 0.34 : 0.32), color: tone(pal, pal.haze) });
 
   // ── 라벨 위치 ──
   const numbers = numberMap(buildings);
@@ -455,7 +455,7 @@ const treeJitter = (t: Tree): number => 0.82 + 0.36 * posHash(t.x, t.y, 3);
 
 // ── 실사 지면·물 ─────────────────────────────────────────────────────
 /** 물 깊이 띠 (가장자리 1 → 가운데). 띠를 잘게 나눠 경계가 줄무늬로 보이지 않게 한다. */
-const WATER_BANDS = [1, 0.9, 0.79, 0.67, 0.54, 0.4, 0.25];
+const WATER_BANDS = [1, 0.93, 0.86, 0.78, 0.7, 0.61, 0.52, 0.42, 0.32, 0.2];
 function waterDepth(pal: Palette, t: number): RGB {
   if (pal.season === "winter") return mix([196, 210, 220], [170, 188, 202], t);
   return mix([74, 106, 98], [30, 62, 76], t);
@@ -484,7 +484,7 @@ function realGround(scene: Scene, pal: Palette, seed: string, cmds: Cmd[], flat:
     ? [[206, 212, 220], [218, 224, 230], [240, 242, 246], [250, 251, 252], [200, 200, 198]]
     : [mix(pal.lawn, dark, 0.3), mix(pal.lawn, dark, 0.14), mix(pal.lawn, pal.lawnLight, 0.9), mix(pal.lawnLight, [190, 196, 140], 0.25), [138, 124, 92]];
   const buckets: Float32Array[][] = tones.map(() => []);
-  const step = 6;
+  const step = 9;
   const nx = Math.ceil((site.rx * 2.1) / step), ny = Math.ceil((site.ry * 2.1) / step);
   for (let j = 0; j < ny; j++) {
     for (let i = 0; i < nx; i++) {

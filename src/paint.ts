@@ -115,7 +115,7 @@ function paintCmd(ctx: CanvasRenderingContext2D, dl: DrawList, c: Cmd): void {
     }
     case "haze": {
       const g = ctx.createLinearGradient(0, 0, 0, c.to);
-      g.addColorStop(0, withAlpha(c.color, dl.palette.time === "night" ? 0.25 : dl.palette.look === "real" ? 0.42 : 0.4));
+      g.addColorStop(0, withAlpha(c.color, dl.palette.time === "night" ? 0.25 : dl.palette.look === "real" ? 0.34 : 0.4));
       g.addColorStop(1, withAlpha(c.color, 0));
       ctx.fillStyle = g;
       ctx.fillRect(-10, -10, dl.width + 20, c.to + 10);
@@ -251,7 +251,7 @@ function paintTrees(ctx: CanvasRenderingContext2D, dl: DrawList, d: Float32Array
         for (const i of idx) {
           const x = d[i * S], y = d[i * S + 1], r = d[i * S + 2];
           if (ci % 4 === 1) coniferPath(ctx, x, y, r, layer);
-          else if (real) realCrownPath(ctx, x, y, r, layer, shapeOf(x, y));
+          else if (real) realCrownOutline(ctx, x, y, r, layer, shapeOf(x, y));
           else crownPath(ctx, x, y, r, layer);
         }
         ctx.fillStyle = colors[layer];
@@ -325,6 +325,26 @@ function realCrownPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: n
       blob(x - r * 0.14 + cx * r * 0.36, y + cy * r * 0.32, r * 0.26);
     }
   }
+}
+
+/**
+ * SVG용 실사 수관: realCrownPath와 비슷한 울퉁불퉁한 윤곽을 점 몇 개의 다각형으로 (원호를 여러 개 적으면 파일이 너무 커진다).
+ */
+function realCrownOutline(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, layer: number, shape: number): void {
+  const n = 5 + (shape % 3);
+  const rot = shape * 0.9;
+  const poly = (cx: number, cy: number, rr: number, lobes: number, pts: number): void => {
+    for (let k = 0; k < pts; k++) {
+      const a = (k / pts) * Math.PI * 2;
+      const w = rr * (0.9 + 0.12 * Math.cos(lobes * a + rot));
+      if (k === 0) ctx.moveTo(cx + Math.cos(a) * w, cy + Math.sin(a) * w); else ctx.lineTo(cx + Math.cos(a) * w, cy + Math.sin(a) * w);
+    }
+    ctx.closePath();
+  };
+  const pts = r < 4 ? 8 : n * 2;
+  if (layer === 0) poly(x, y, r, n, pts);
+  else if (layer === 1) poly(x - r * 0.12, y + r * 0.02, r * 0.78, n, pts);
+  else if (r >= 1.6) poly(x - r * 0.3, y + r * 0.08, r * 0.34, 3, 6);
 }
 
 function coniferPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, layer: number): void {

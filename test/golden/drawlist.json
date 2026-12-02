@@ -37,5 +37,45 @@
       "haze": 1
     },
     "hash": "2d28c36c29bb165f"
+  },
+  "golden-a/24/spring/day/mid/forest/real": {
+    "buildings": 26,
+    "trees": 1966,
+    "kinds": {
+      "fill": 1362,
+      "line": 73,
+      "ellipses": 8,
+      "trees": 145,
+      "globe": 1,
+      "haze": 1
+    },
+    "hash": "b6f75739dd36d087"
+  },
+  "golden-d/20/summer/day/mid/city/river/real": {
+    "buildings": 23,
+    "trees": 5853,
+    "kinds": {
+      "fill": 10326,
+      "line": 55,
+      "ellipses": 8,
+      "trees": 472,
+      "globe": 1,
+      "haze": 1
+    },
+    "hash": "1efb03f0c0a210d4"
+  },
+  "golden-b/32/winter/night/high/city/real": {
+    "buildings": 34,
+    "trees": 5897,
+    "kinds": {
+      "fill": 17013,
+      "line": 89,
+      "ellipses": 8,
+      "trees": 515,
+      "globe": 1,
+      "glow": 1,
+      "haze": 1
+    },
+    "hash": "5dcea4182966091b"
   }
 }

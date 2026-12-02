@@ -7,7 +7,7 @@ import {
   resizeBuilding, setAngle, setLabel, SHAPE_KO, BUILDING_SHAPES, moveGroup, deleteGroup, rotateEach, addRoad, removeRoad,
   restoreRoads, paintTrees, addNote, moveNote, deleteNote, findNote,
   layoutFromJSON, moveBuilding, moveLandmark, renameBuilding, renameLandmark, renameUniversity, rotateBuilding,
-  setFloors, toSavedFile, type SavedFile,
+  setFloors, toSavedFile, type SavedFile, type SavedOptions,
 } from "./edit.ts";
 import { pointInPolygon, type Vec2 } from "./geom.ts";
 import {
@@ -1972,13 +1972,19 @@ createExportPanel({
   seed: () => options.seed,
   layers: () => layers,
   frame,
-  savedFile: (l) => toSavedFile({ ...options, program: programText || undefined }, l),
+  savedFile: (l) => toSavedFile(savedOptions(), l),
   edited: () => edited,
   walkGrid: (sc) => (walkGrid ??= buildWalkGrid(sc)),
   redraw: () => draw(),
   openSaved: (file) => openSaved(file),
   status: (m, e) => setStatus(m, e),
 });
+/** 저장 파일에 적을 옵션. 그림 스타일은 실사일 때만 적어 기본 스타일 파일은 예전과 같은 모양이다. */
+function savedOptions(): SavedOptions {
+  const { look, ...rest } = options;
+  return { ...rest, ...(look === "real" ? { look } : {}), program: programText || undefined };
+}
+
 /** 저장 파일(JSON 파일·저장해 둔 판)의 상태로 바꾼다. */
 function openSaved(parsed: SavedFile): void {
   const o = parsed.options;
@@ -1993,8 +1999,7 @@ function openSaved(parsed: SavedFile): void {
     surround: SURROUNDS.find((v) => v === o.surround) ?? "forest",
     campus: CAMPUS_TYPES.find((v) => v === o.campus) ?? "classic",
     density: DENSITIES.find((v) => v === o.density) ?? "normal",
-    // 그림 스타일은 저장 파일에 없는 보기 설정이라 지금 것을 그대로 쓴다
-    look: options.look,
+    look: o.look === "real" ? "real" : "basic",
   };
   setProgram(o.program ?? "");
   // 저장해 둔 판 목록의 객체를 편집이 건드리지 않도록 복사해서 쓴다.
@@ -2002,7 +2007,7 @@ function openSaved(parsed: SavedFile): void {
 }
 
 // ── 저장해 둔 판·링크 ────────────────────────────────────────────────
-const currentFile = (): SavedFile | undefined => (layout ? toSavedFile({ ...options, program: programText || undefined }, layout) : undefined);
+const currentFile = (): SavedFile | undefined => (layout ? toSavedFile(savedOptions(), layout) : undefined);
 const versionsPanel = createVersionsPanel({
   current: () => {
     const file = currentFile();

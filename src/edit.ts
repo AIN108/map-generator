@@ -745,6 +745,8 @@ export interface SavedOptions {
   /** 캠퍼스 유형·밀도 (없으면 전원형·보통: 예전 파일) */
   campus?: string;
   density?: string;
+  /** 그림 스타일 (실사일 때만 적는다. 없으면 기본: 예전 파일) */
+  look?: string;
   /** 건물 목록 (있으면 그 목록으로 만든 배치) */
   program?: string;
 }
@@ -973,6 +975,7 @@ export function parseSavedFile(raw: unknown): SavedFile {
   };
   if (opt.campus === "grid" || opt.campus === "river") options.campus = opt.campus;
   if (opt.density === "loose" || opt.density === "dense") options.density = opt.density;
+  if (opt.look === "real") options.look = opt.look;
   if (typeof opt.program === "string" && opt.program.trim()) {
     if (opt.program.length > 20000) throw new Error("건물 목록이 너무 깁니다.");
     options.program = opt.program;
