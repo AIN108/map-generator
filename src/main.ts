@@ -7,7 +7,7 @@ import {
   resizeBuilding, setAngle, setLabel, SHAPE_KO, BUILDING_SHAPES, moveGroup, deleteGroup, rotateEach, addRoad, removeRoad,
   restoreRoads, paintTrees, addNote, moveNote, deleteNote, findNote,
   layoutFromJSON, moveBuilding, moveLandmark, renameBuilding, renameLandmark, renameUniversity, rotateBuilding,
-  setFloors, toSavedFile, type SavedFile,
+  setFloors, toSavedFile, type SavedFile, type SavedOptions,
 } from "./edit.ts";
 import { pointInPolygon, type Vec2 } from "./geom.ts";
 import {
@@ -32,7 +32,7 @@ import { buildWalkGrid, minutesText, walkRoute, type WalkGrid, type WalkPath } f
 import { effectiveSite, roadAt } from "./roads.ts";
 import { $ } from "./ui/dom.ts";
 import {
-  DEFAULTS, formatOptionsHash, MAX_BUILDINGS, MIN_BUILDINGS, parseOptionsHash, SEASONS, SURROUNDS, TIMES, VIEWS, type Options,
+  DEFAULTS, formatOptionsHash, LOOKS, MAX_BUILDINGS, MIN_BUILDINGS, parseOptionsHash, SEASONS, SURROUNDS, TIMES, VIEWS, type Options,
 } from "./options.ts";
 import { alignTo, type AlignGuide } from "./align.ts";
 import { isTwoFingerTap, stepValue, TapCounter, wheelDirection, type PinchSample } from "./ui/gestures.ts";
@@ -162,6 +162,7 @@ function fillForm(o: Options): void {
   $<HTMLSelectElement>("surround").value = o.surround;
   $<HTMLSelectElement>("campusType").value = o.campus;
   $<HTMLSelectElement>("density").value = o.density;
+  $<HTMLSelectElement>("look").value = o.look;
 }
 
 function readForm(): Options {
@@ -178,6 +179,7 @@ function readForm(): Options {
     surround: sel("surround", SURROUNDS, "forest"),
     campus: sel("campusType", CAMPUS_TYPES, "classic"),
     density: sel("density", DENSITIES, "normal"),
+    look: sel("look", LOOKS, "basic"),
   };
 }
 
@@ -358,7 +360,7 @@ function rebuild(): void {
   walkGrid = undefined;
   route = undefined;
   if (!forest || forestSite !== es) { forest = computeForest(scene, cam, options.seed); forestSite = es; }
-  dl = buildDrawList(scene, cam, makePalette(options.season, options.time), options.seed, forest);
+  dl = buildDrawList(scene, cam, makePalette(options.season, options.time, options.look), options.seed, forest);
   baseFresh = false;
   draw();
   renderLegendList();
@@ -373,7 +375,7 @@ function rebuild(): void {
 /** 보기만 바뀌었을 때 (계절·시간): 그리기 목록만 다시 */
 function repaintPalette(): void {
   if (!scene || !cam || !forest) return rebuild();
-  dl = buildDrawList(scene, cam, makePalette(options.season, options.time), options.seed, forest);
+  dl = buildDrawList(scene, cam, makePalette(options.season, options.time, options.look), options.seed, forest);
   baseFresh = false;
   draw();
 }
@@ -1799,7 +1801,7 @@ function applyViewOptions(next: Options): void {
     view = identityView();
     syncZoomUi();
     rebuild();
-  } else if (next.season !== prev.season || next.time !== prev.time) {
+  } else if (next.season !== prev.season || next.time !== prev.time || next.look !== prev.look) {
     repaintPalette();
   } else {
     draw();
@@ -1809,7 +1811,7 @@ function applyViewOptions(next: Options): void {
 $<HTMLInputElement>("buildings").addEventListener("input", (e) => {
   $("buildingsOut").textContent = `${(e.target as HTMLInputElement).value}동`;
 });
-for (const id of ["season", "time", "view", "surround"]) {
+for (const id of ["season", "time", "view", "surround", "look"]) {
   $(id).addEventListener("change", () => applyViewOptions(readForm()));
 }
 // 캠퍼스 유형·밀도는 부지가 바뀌므로 바로 새로 만든다
@@ -1970,13 +1972,19 @@ createExportPanel({
   seed: () => options.seed,
   layers: () => layers,
   frame,
-  savedFile: (l) => toSavedFile({ ...options, program: programText || undefined }, l),
+  savedFile: (l) => toSavedFile(savedOptions(), l),
   edited: () => edited,
   walkGrid: (sc) => (walkGrid ??= buildWalkGrid(sc)),
   redraw: () => draw(),
   openSaved: (file) => openSaved(file),
   status: (m, e) => setStatus(m, e),
 });
+/** 저장 파일에 적을 옵션. 그림 스타일은 실사일 때만 적어 기본 스타일 파일은 예전과 같은 모양이다. */
+function savedOptions(): SavedOptions {
+  const { look, ...rest } = options;
+  return { ...rest, ...(look === "real" ? { look } : {}), program: programText || undefined };
+}
+
 /** 저장 파일(JSON 파일·저장해 둔 판)의 상태로 바꾼다. */
 function openSaved(parsed: SavedFile): void {
   const o = parsed.options;
@@ -1991,6 +1999,8 @@ function openSaved(parsed: SavedFile): void {
     surround: SURROUNDS.find((v) => v === o.surround) ?? "forest",
     campus: CAMPUS_TYPES.find((v) => v === o.campus) ?? "classic",
     density: DENSITIES.find((v) => v === o.density) ?? "normal",
+    // 파일에 그림 스타일이 없으면(예전 파일·기본 스타일 파일) 지금 보는 스타일을 그대로 쓴다
+    look: o.look === "real" ? "real" : options.look,
   };
   setProgram(o.program ?? "");
   // 저장해 둔 판 목록의 객체를 편집이 건드리지 않도록 복사해서 쓴다.
@@ -1998,7 +2008,7 @@ function openSaved(parsed: SavedFile): void {
 }
 
 // ── 저장해 둔 판·링크 ────────────────────────────────────────────────
-const currentFile = (): SavedFile | undefined => (layout ? toSavedFile({ ...options, program: programText || undefined }, layout) : undefined);
+const currentFile = (): SavedFile | undefined => (layout ? toSavedFile(savedOptions(), layout) : undefined);
 const versionsPanel = createVersionsPanel({
   current: () => {
     const file = currentFile();

@@ -7,13 +7,13 @@ import { convexHull, insideAroundOrigin, localToWorld, rectCorners, ribbon, segm
 import { isPlace, NOTE_COLORS, numberMap, type Building } from "./layout.ts";
 import type { Face, Model, P3 } from "./model.ts";
 import { mix, raw, shade, tone, type Palette, type RGB } from "./palette.ts";
-import { cellHash, createNoise2D, subRng } from "./rng.ts";
+import { cellHash, createNoise2D, fbm, posHash, subRng } from "./rng.ts";
 import type { Scene, Tree } from "./scene.ts";
 import { PATH_WIDTH } from "./roads.ts";
 import { CAMPUS_ROAD_WIDTH, riverY } from "./site.ts";
 
 export type Cmd =
-  | { k: "fill"; paths: Float32Array[]; fill: string; stroke?: string; lw?: number; evenodd?: boolean }
+  | { k: "fill"; paths: Float32Array[]; fill: string; stroke?: string; lw?: number; evenodd?: boolean; smooth?: boolean }
   | { k: "line"; paths: Float32Array[]; stroke: string; lw: number; dash?: number[]; cap?: CanvasLineCap }
   | { k: "trees"; data: Float32Array; n: number }
   | { k: "ellipses"; data: Float32Array; fill: string }
@@ -78,6 +78,7 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
   const site = scene.site;
   const W = cam.width, H = cam.height;
   const hy = horizonY(cam);
+  const real = pal.look === "real";
 
   // ── 하늘·바탕 ──
   if (hy > -40) cmds.push({ k: "sky", y: hy, top: tone(pal, pal.sky[0]), bottom: tone(pal, pal.sky[1]) });
@@ -107,8 +108,19 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
     flush();
   }
 
+  // ── 도시 바닥·거리 ──
+  for (const g of scene.cityGround) fill([flat(g)], tone(pal, pal.cityGround));
+  // 강은 도시 바닥 위, 거리(다리) 아래에
   // ── 강 (강변형) ──
-  if (site.water) {
+  if (site.water && real) {
+    const w = site.water, hw = w.width / 2;
+    fill([flat(ribbon(w.pts, hw + 9))], tone(pal, mix(pal.lawn, [120, 112, 84], 0.5)));
+    fill([flat(ribbon(w.pts, hw + 3))], tone(pal, [128, 118, 94]));
+    fill([flat(ribbon(w.pts, hw + 0.8))], tone(pal, [74, 74, 60]));
+    // 물가는 얕아 밝고, 가운데로 갈수록 깊어 어둡다
+    WATER_BANDS.forEach((k, i) => fill([flat(ribbon(w.pts, hw * k))], tone(pal, waterDepth(pal, i / (WATER_BANDS.length - 1)))));
+    line([flat(w.pts)], tone(pal, pal.waterLight, 1, 0.3), 1.2, { dash: [30, 44] });
+  } else if (site.water) {
     const w = site.water;
     fill([flat(ribbon(w.pts, w.width / 2 + 7))], tone(pal, mix(pal.lawn, [214, 204, 168], 0.6)));
     fill([flat(ribbon(w.pts, w.width / 2))], tone(pal, pal.water));
@@ -116,15 +128,14 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
     line([flat(w.pts)], tone(pal, pal.waterLight), 1.6, { dash: [18, 26] });
   }
 
-  // ── 도시 바닥·거리 ──
-  for (const g of scene.cityGround) fill([flat(g)], tone(pal, pal.cityGround));
   const streetPaths = scene.streets.map((s) => flat(ribbon(s.pts, s.width / 2 + 2.5)));
   fill(streetPaths, tone(pal, mix(pal.cityGround, [236, 234, 228], 0.5)));
   fill(scene.streets.map((s) => flat(ribbon(s.pts, s.width / 2))), tone(pal, pal.road, 0.92));
 
   // ── 캠퍼스 바닥 ──
   fill([flat(site.boundary)], tone(pal, pal.lawn), { stroke: tone(pal, pal.lawn, 0.8), lw: 1 });
-  lawnPatches(scene, pal, seed, cmds, flat);
+  if (real) realGround(scene, pal, seed, cmds, flat);
+  else lawnPatches(scene, pal, seed, cmds, flat);
 
   // 정문 앞 광장 (경계에서 간선도로까지)
   const gy = site.gateS[1];
@@ -148,7 +159,7 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
   for (const road of site.roads) {
     if (road.kind === "street") continue;
     if (road.kind === "path") {
-      fill([flat(ribbon(road.pts, road.width / 2))], tone(pal, pal.walkway), { stroke: tone(pal, pal.walkway, 0.88), lw: 0.4 });
+      fill([flat(ribbon(road.pts, road.width / 2))], tone(pal, pal.walkway), { stroke: tone(pal, pal.walkway, real ? 0.78 : 0.88), lw: real ? 0.5 : 0.4 });
       continue;
     }
     const z = road.kind === "forest" ? (x: number, y: number) => scene.height(x, y) : () => 0;
@@ -157,7 +168,16 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
     const rib = ribbon(road.pts, road.width / 2 + 1.6, road.closed).map((p) => [p[0], p[1], z(p[0], p[1])]);
     fill([flat(rib)], tone(pal, road.kind === "arterial" ? pal.roadEdge : pal.roadEdge));
     const core = ribbon(road.pts, road.width / 2, road.closed).map((p) => [p[0], p[1], z(p[0], p[1])]);
-    fill([flat(core)], tone(pal, road.kind === "arterial" ? pal.arterial : pal.road));
+    const asphalt = road.kind === "arterial" ? pal.arterial : pal.road;
+    // 실사: 연석 경계선, 바퀴 자국으로 조금 어두운 가운데 띠
+    fill([flat(core)], tone(pal, asphalt), real ? { stroke: tone(pal, [206, 204, 198]), lw: 0.45 } : {});
+    if (real && road.kind !== "forest") {
+      const off = road.width * 0.22;
+      for (const side of [-1, 1]) {
+        const lane = ribbon(offsetLine(road.pts, side * off), road.width * 0.1, road.closed).map((p) => [p[0], p[1], z(p[0], p[1])]);
+        fill([flat(lane)], tone(pal, asphalt, 0.88, 0.5));
+      }
+    }
     cmds = fg;
   }
   // 간선도로 차선·횡단보도
@@ -170,11 +190,11 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
         dashes.push(flat([[x, ay + off - 0.25], [x + 7, ay + off - 0.25], [x + 7, ay + off + 0.25], [x, ay + off + 0.25]]));
       }
     }
-    fill(dashes, tone(pal, pal.marking, 0.95));
-    fill([flat([[-2400, ay - 0.9], [2400, ay - 0.9], [2400, ay - 0.3], [-2400, ay - 0.3]]), flat([[-2400, ay + 0.3], [2400, ay + 0.3], [2400, ay + 0.9], [-2400, ay + 0.9]])], tone(pal, [236, 196, 70]));
+    fill(dashes, tone(pal, pal.marking, 0.95, real ? 0.8 : 1));
+    fill([flat([[-2400, ay - 0.9], [2400, ay - 0.9], [2400, ay - 0.3], [-2400, ay - 0.3]]), flat([[-2400, ay + 0.3], [2400, ay + 0.3], [2400, ay + 0.9], [-2400, ay + 0.9]])], tone(pal, [236, 196, 70], 1, real ? 0.85 : 1));
     const zebra: Float32Array[] = [];
     for (let x = -14; x <= 14; x += 3) zebra.push(flat([[x, ay - 14], [x + 1.6, ay - 14], [x + 1.6, ay + 14], [x, ay + 14]]));
-    fill(zebra, tone(pal, pal.marking));
+    fill(zebra, tone(pal, pal.marking, 1, real ? 0.85 : 1));
   }
   // 순환도로 가운데 점선
   {
@@ -184,10 +204,10 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
       const a = ring[i], b = ring[(i + 1) % ring.length];
       dashes.push(flat(ribbon([a, [a[0] + (b[0] - a[0]) * 0.6, a[1] + (b[1] - a[1]) * 0.6]], 0.25)));
     }
-    fill(dashes, tone(pal, pal.marking, 0.95));
+    fill(dashes, tone(pal, pal.marking, 0.95, real ? 0.8 : 1));
   }
   // 산책로
-  fill(scene.walkways.map((w) => flat(ribbon(w, 2.2))), tone(pal, pal.walkway));
+  fill(scene.walkways.map((w) => flat(ribbon(w, 2.2))), tone(pal, pal.walkway), real ? { stroke: tone(pal, pal.walkway, 0.8), lw: 0.35 } : {});
   // 주차장
   for (const p of scene.parkings) drawParking(p, pal, fill, line, flat, seed);
 
@@ -231,8 +251,28 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
     const dmin = Math.min(...poly.map((p) => P(p[0], p[1])[2]));
     (dmin > farDepth ? bgShadows : shadowPaths).push(flat(convexHull(pts)));
   }
-  fill(shadowPaths, `rgba(20,30,50,${pal.shadowAlpha})`);
-  if (bgShadows.length) bg.push({ k: "fill", paths: bgShadows, fill: `rgba(20,30,50,${pal.shadowAlpha})` });
+  const shadowRgb = real ? "14,20,28" : "20,30,50";
+  if (real) {
+    // 건물 밑동의 옅은 그늘 (땅과 닿는 곳)
+    const ao: Float32Array[] = [];
+    for (const b of scene.layout.buildings) {
+      const m = scene.models.get(b.id);
+      if (!m) continue;
+      for (const part of m.parts) {
+        if (part.z0 > 0) continue;
+        const pts: Vec2[] = [];
+        for (const f of part.faces) for (const p of f.pts) {
+          if (p[2] > 0.01) continue;
+          const dx = p[0] - part.cx, dy = p[1] - part.cy, l = Math.hypot(dx, dy) || 1;
+          pts.push([p[0] + (dx / l) * 1.6, p[1] + (dy / l) * 1.6]);
+        }
+        if (pts.length >= 3) ao.push(flat(convexHull(pts)));
+      }
+    }
+    fill(ao, `rgba(${shadowRgb},0.22)`);
+  }
+  fill(shadowPaths, `rgba(${shadowRgb},${pal.shadowAlpha})`);
+  if (bgShadows.length) bg.push({ k: "fill", paths: bgShadows, fill: `rgba(${shadowRgb},${pal.shadowAlpha})` });
   // 숲 나무는 부지마다 한 번만 만들어 두므로 '나무 베기' 자리는 여기서 거른다.
   const cuts = scene.layout.clearings ?? [];
   const allTrees = scene.trees.concat(cuts.length
@@ -245,12 +285,12 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
     allTrees.forEach((t, i) => {
       const h = treeHeight(t);
       const g = P(t.x + sdx * h * 0.8, t.y + sdy * h * 0.8, t.z);
-      const r = (cam.f / Math.max(1, g[2])) * t.r;
+      const r = (cam.f / Math.max(1, g[2])) * t.r * (real ? treeJitter(t) : 1);
       if (g[0] < -40 || g[0] > W + 40 || g[1] < -40 || g[1] > H + 40) return;
       const to = staticTree(i) && P(t.x, t.y, t.z)[2] > farDepth ? bgData : data;
       to.push(g[0], g[1], r * 1.05, r * 0.7);
     });
-    const fill2 = `rgba(20,30,40,${pal.shadowAlpha * 0.85})`;
+    const fill2 = real ? `rgba(${shadowRgb},${pal.shadowAlpha * 0.8})` : `rgba(20,30,40,${pal.shadowAlpha * 0.85})`;
     if (bgData.length) bg.push({ k: "ellipses", data: new Float32Array(bgData), fill: fill2 });
     cmds.push({ k: "ellipses", data: new Float32Array(data), fill: fill2 });
   }
@@ -304,7 +344,7 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
       const h = treeHeight(t);
       const q = P(t.x, t.y, t.z + h);
       const base = P(t.x, t.y, t.z);
-      const r = (cam.f / Math.max(1, q[2])) * t.r;
+      const r = (cam.f / Math.max(1, q[2])) * t.r * (real ? treeJitter(t) : 1);
       const ki = kindIndex(t);
       const gc = groupCount[t.kind];
       treeBuf.push(q[0], q[1], r, ki, Math.floor(t.c * gc) % gc, base[1] - q[1]);
@@ -350,7 +390,7 @@ export function buildDrawList(scene: Scene, cam: Camera, pal: Palette, seed: str
     cmds.push({ k: "glow", data: new Float32Array(data), color: "255,214,150" });
   }
   // ── 먼 곳 대기 원근 ──
-  cmds.push({ k: "haze", to: H * 0.32, color: tone(pal, pal.haze) });
+  cmds.push({ k: "haze", to: H * (real ? 0.34 : 0.32), color: tone(pal, pal.haze) });
 
   // ── 라벨 위치 ──
   const numbers = numberMap(buildings);
@@ -405,6 +445,72 @@ function hashCmds(cmds: readonly Cmd[]): string {
 }
 
 export const treeHeight = (t: Tree): number => t.r * (t.kind === 1 ? 1.5 : 1.25) + 1.2;
+
+/** 실사: 나무마다 수관 크기를 조금씩 다르게 (0.82~1.18배) */
+const treeJitter = (t: Tree): number => 0.82 + 0.36 * posHash(t.x, t.y, 3);
+
+// ── 실사 지면·물 ─────────────────────────────────────────────────────
+/** 물 깊이 띠 (가장자리 1 → 가운데). 띠를 잘게 나눠 경계가 줄무늬로 보이지 않게 한다. */
+const WATER_BANDS = [1, 0.93, 0.86, 0.78, 0.7, 0.61, 0.52, 0.42, 0.32, 0.2];
+function waterDepth(pal: Palette, t: number): RGB {
+  if (pal.season === "winter") return mix([196, 210, 220], [170, 188, 202], t);
+  return mix([74, 106, 98], [30, 62, 76], t);
+}
+
+/** 선을 왼쪽(+)·오른쪽(-)으로 d만큼 옮긴 선 */
+function offsetLine(pts: readonly Vec2[], d: number): Vec2[] {
+  return pts.map((p, i) => {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    const tx = b[0] - a[0], ty = b[1] - a[1], l = Math.hypot(tx, ty) || 1;
+    return [p[0] - (ty / l) * d, p[1] + (tx / l) * d] as Vec2;
+  });
+}
+
+/**
+ * 실사 잔디: 시드로 정해지는 노이즈로 잔디 짙기를 몇 단계로 나눠 작은 얼룩을 깔고, 닳은 곳에는 흙빛을 섞는다.
+ * 얼룩은 반투명이라 겹치면 부드럽게 섞인다. 단계마다 명령 하나로 묶는다.
+ */
+function realGround(scene: Scene, pal: Palette, seed: string, cmds: Cmd[], flat: FlatFn): void {
+  const site = scene.site;
+  const noise = createNoise2D(subRng(seed, "ground"));
+  const hash = cellHash(seed, "ground");
+  const dark: RGB = [28, 40, 22];
+  // 짙은 잔디 둘, 밝은 잔디 둘, 닳아 드러난 흙
+  const tones: RGB[] = pal.snow
+    ? [[206, 212, 220], [218, 224, 230], [240, 242, 246], [250, 251, 252], [200, 200, 198]]
+    : [mix(pal.lawn, dark, 0.3), mix(pal.lawn, dark, 0.14), mix(pal.lawn, pal.lawnLight, 0.9), mix(pal.lawnLight, [190, 196, 140], 0.25), [138, 124, 92]];
+  const buckets: Float32Array[][] = tones.map(() => []);
+  const step = 9;
+  const nx = Math.ceil((site.rx * 2.1) / step), ny = Math.ceil((site.ry * 2.1) / step);
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const id = j * nx + i;
+      const x = -site.rx * 1.05 + (i + hash(id * 4)) * step, y = -site.ry * 1.05 + (j + hash(id * 4 + 1)) * step;
+      const v = fbm(noise, x / 120, y / 120, 3) + (hash(id * 4 + 2) - 0.5) * 0.4;
+      const worn = noise(x / 30 + 40, y / 30 - 20);
+      let b: number;
+      if (worn > 0.55 && hash(id * 4 + 2) < 0.75) b = 4;
+      else if (v < -0.28) b = 0;
+      else if (v < -0.06) b = 1;
+      else if (v > 0.3) b = 3;
+      else if (v > 0.1) b = 2;
+      else continue;
+      const r = step * (0.5 + 0.4 * hash(id * 4 + 3));
+      const l = Math.hypot(x, y) || 1;
+      if (!insideAroundOrigin(site.boundary, x + (x / l) * r * 1.3, y + (y / l) * r)) continue;
+      const pts: Vec2[] = [];
+      const a0 = hash(id) * 3;
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2 + a0;
+        const w = r * (0.7 + 0.3 * hash(id * 4 + 100000 + k));
+        pts.push([x + Math.cos(a) * w * 1.3, y + Math.sin(a) * w]);
+      }
+      buckets[b].push(flat(pts));
+    }
+  }
+  // 꼭짓점 사이를 곡선으로 이어 칠한다 (확대해도 각진 다각형으로 보이지 않게)
+  buckets.forEach((paths, b) => { if (paths.length) cmds.push({ k: "fill", paths, fill: tone(pal, tones[b], 1, b === 4 ? 0.36 : 0.45), smooth: true }); });
+}
 
 // ── 지형과 산 숲 ────────────────────────────────────────────────────
 const HILL_BUCKETS = 9;
@@ -607,6 +713,19 @@ function drawPlaza(b: Building, pal: Palette, fill: FillFn, line: LineFn, flat: 
   const grid: Float32Array[] = [];
   for (let u = -hw + 12; u < hw; u += 12) grid.push(flat([L(u, -hd), L(u, hd)]));
   for (let v = -hd + 12; v < hd; v += 12) grid.push(flat([L(-hw, v), L(hw, v)]));
+  if (pal.look === "real") {
+    // 포장 판마다 조금씩 다른 색 (자리로 정해지는 난수)
+    const light: Float32Array[] = [], dark: Float32Array[] = [];
+    for (let u = -hw; u < hw - 0.1; u += 6) {
+      for (let v = -hd; v < hd - 0.1; v += 6) {
+        const h = posHash(b.x + u, b.y + v, 5);
+        if (h < 0.3) dark.push(R(u, v, Math.min(hw, u + 6), Math.min(hd, v + 6)));
+        else if (h > 0.75) light.push(R(u, v, Math.min(hw, u + 6), Math.min(hd, v + 6)));
+      }
+    }
+    fill(dark, tone(pal, pal.plaza, 0.93, 0.7));
+    fill(light, tone(pal, pal.plaza, 1.05, 0.7));
+  }
   line(grid, tone(pal, pal.plaza, 0.9), 0.4);
   // 모서리 잔디
   const cw = hw * 0.32, cd = hd * 0.34;
@@ -777,6 +896,13 @@ function drawLandmarkGround(kind: LandmarkKind, x: number, y: number, pal: Palet
   };
   switch (kind) {
     case "pond":
+      if (pal.look === "real") {
+        fill([flat(circle(31, 22, 40, 0.18))], tone(pal, [128, 118, 94]));
+        fill([flat(circle(27.6, 19, 40, 0.18))], tone(pal, [74, 74, 60]));
+        WATER_BANDS.forEach((k, i) => fill([flat(circle(27 * k, 18.5 * k, 40, 0.18))], tone(pal, waterDepth(pal, i / (WATER_BANDS.length - 1)))));
+        fill([flat(circle(10, 3.5, 20).map((p) => [p[0] - 7, p[1] - 6] as Vec2))], tone(pal, pal.waterLight, 1, 0.25));
+        break;
+      }
       fill([flat(circle(30, 21, 40, 0.18))], tone(pal, [196, 186, 168]));
       fill([flat(circle(27, 18.5, 40, 0.18))], tone(pal, pal.season === "winter" ? [214, 228, 240] : pal.water));
       fill([flat(circle(12, 5, 20).map((p) => [p[0] - 6, p[1] - 5] as Vec2))], tone(pal, pal.waterLight, 1, 0.5));
@@ -978,7 +1104,16 @@ function drawModel(m: Model, cam: Camera, pal: Palette, cmds: Cmd[], b: Building
   const hullPts: Vec2[] = [];
   const parts = [...m.parts].sort((a, b2) => a.z0 - b2.z0 || project(cam, b2.cx, b2.cy, 0)[2] - project(cam, a.cx, a.cy, 0)[2]);
   let faceIndex = 0;
+  const real = pal.look === "real";
+  const sdx = -pal.sun[0] / Math.max(0.2, pal.sun[2]), sdy = -pal.sun[1] / Math.max(0.2, pal.sun[2]);
   for (const part of parts) {
+    // 실사: 지붕 위 설비가 지붕에 드리우는 그림자
+    if (real && part.z0 > 0 && part.faces.every((f) => f.minor)) {
+      const pts: Vec2[] = [];
+      for (const f of part.faces) for (const p of f.pts) { pts.push([p[0], p[1]]); pts.push([p[0] + sdx * (p[2] - part.z0), p[1] + sdy * (p[2] - part.z0)]); }
+      const hull = convexHull(pts).map((p) => [p[0], p[1], part.z0] as P3);
+      if (hull.length >= 3) cmds.push({ k: "fill", paths: [projectRing(hull, cam)], fill: `rgba(14,20,28,${pal.shadowAlpha * 0.8})` });
+    }
     const walls: { f: Face; depth: number }[] = [];
     const roofs: { f: Face; depth: number }[] = [];
     for (const f of part.faces) {
@@ -997,12 +1132,13 @@ function drawModel(m: Model, cam: Camera, pal: Palette, cmds: Cmd[], b: Building
     for (const { f } of walls.concat(roofs)) {
       if (f.helipad) { drawHelipad(f.helipad.c, f.helipad.r, cam, pal, cmds); continue; }
       const k = shade(pal, f.normal);
-      let color = f.color;
+      let color = real ? realFaceColor(f, b) : f.color;
       if (pal.snow && f.normal[2] > 0.3) color = mix(color, [246, 248, 252], 0.78);
       const paths = [projectRing(f.pts, cam, hullPts)];
       if (f.holes) for (const h of f.holes) paths.push(projectRing(h, cam));
       cmds.push({
-        k: "fill", paths, fill: tone(pal, color, k), stroke: tone(pal, color, k * 0.74), lw: f.minor ? 0.25 : 0.45,
+        k: "fill", paths, fill: tone(pal, color, k),
+        stroke: tone(pal, color, k * (real ? 0.84 : 0.74)), lw: f.minor ? (real ? 0.2 : 0.25) : real ? 0.3 : 0.45,
         evenodd: !!f.holes,
       });
       if (f.win) drawWindows(f, k, cam, pal, cmds, b.id * 131 + faceIndex);
@@ -1035,7 +1171,7 @@ function drawRoofDetail(f: Face, cam: Camera, pal: Palette, cmds: Cmd[], b: Buil
   const ib = lerp3(lerp3(b2, a, t1), lerp3(c, d, t1), t2);
   const ic = lerp3(lerp3(c, d, t1), lerp3(b2, a, t1), t2);
   const id = lerp3(lerp3(d, c, t1), lerp3(a, b2, t1), t2);
-  const color = STYLE_ROOF_INNER(b, pal);
+  const color = pal.look === "real" ? tone(pal, pal.snow ? [238, 242, 246] : roofMaterial(b), 0.93) : STYLE_ROOF_INNER(b, pal);
   cmds.push({ k: "fill", paths: [projectRing([ia, ib, ic, id], cam)], fill: color });
   // 옥상 정원 (일부 현대식 건물)
   if (!pal.snow && b.variant > 0.72 && (b.style === "modern" || b.style === "glass") && len1 > 20 && len2 > 14) {
@@ -1045,6 +1181,26 @@ function drawRoofDetail(f: Face, cam: Camera, pal: Palette, cmds: Cmd[], b: Buil
     const g4 = lerp3(lerp3(a, b2, 0.15), lerp3(d, c, 0.15), 0.75);
     cmds.push({ k: "fill", paths: [projectRing([g1, g2, g3, g4], cam)], fill: tone(pal, [118, 160, 92]) });
   }
+}
+
+/** 실사 평지붕 재질: 콘크리트, 밝은 방수 시트, 어두운 아스팔트 방수, 초록 방수 도장 (건물마다 고정) */
+const FLAT_ROOFS: RGB[] = [[170, 168, 162], [198, 198, 194], [116, 116, 114], [112, 132, 116]];
+function roofMaterial(b: Building): RGB {
+  if (b.style === "glass" || b.style === "white") return FLAT_ROOFS[posHash(b.id, 1, 7) < 0.6 ? 1 : 0];
+  return FLAT_ROOFS[Math.floor(posHash(b.id, 2, 7) * FLAT_ROOFS.length)];
+}
+
+/** 실사 면 색: 지붕은 재질(평지붕 재질, 경사 지붕은 기와·금속), 지붕 설비는 금속 */
+function realFaceColor(f: Face, b: Building): RGB {
+  const nz = f.normal[2];
+  if (f.minor) return nz > 0.99 ? [184, 188, 190] : [150, 154, 158];
+  if (nz > 0.99) return roofMaterial(b);
+  if (nz > 0.3) {
+    if (b.style === "classic" || b.style === "stone") return [76, 80, 86]; // 기와
+    if (b.style === "brick") return [116, 74, 60]; // 붉은 기와
+    return [140, 146, 152]; // 금속 지붕
+  }
+  return f.color;
 }
 
 const STYLE_ROOF_INNER = (b: Building, pal: Palette): string => {

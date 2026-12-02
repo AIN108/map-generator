@@ -106,6 +106,17 @@ export function fbm(
 }
 
 /**
+ * 좌표로 정해지는 [0, 1) 난수 (장식용). 정수 연산만 써서 브라우저·엔진마다 같은 값이 나온다.
+ * 좌표는 1/16 단위로 반올림해 쓴다.
+ */
+export function posHash(x: number, y: number, k = 0): number {
+  let z = (Math.imul(Math.round(x * 16) | 0, 0x27d4eb2d) ^ Math.imul(Math.round(y * 16) | 0, 0x165667b1) ^ Math.imul(k + 1, 0x9e3779b9)) >>> 0;
+  z = Math.imul(z ^ (z >>> 16), 0x85ebca6b);
+  z = Math.imul(z ^ (z >>> 13), 0xc2b2ae35);
+  return ((z ^ (z >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
  * 셀 번호만으로 정해지는 [0, 1) 난수. 순서대로 꺼내 쓰는 RNG와 달리, 일부 셀이 바뀌어도
  * 다른 셀의 값이 밀리지 않는다 (지형 편집 후 먼 곳의 도시가 움직이지 않게 하는 용도).
  */
