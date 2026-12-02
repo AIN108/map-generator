@@ -5,9 +5,12 @@ import type { Style } from "./catalog.ts";
 export type RGB = [number, number, number];
 export type Season = "spring" | "summer" | "autumn" | "winter";
 export type TimeOfDay = "day" | "dusk" | "night";
+/** 그림 스타일: 기본(일러스트 안내도), 실사(항공사진 느낌) */
+export type Look = "basic" | "real";
 
 export const SEASON_KO: Record<Season, string> = { spring: "봄", summer: "여름", autumn: "가을", winter: "겨울" };
 export const TIME_KO: Record<TimeOfDay, string> = { day: "낮", dusk: "해질녘", night: "밤" };
+export const LOOK_KO: Record<Look, string> = { basic: "기본", real: "실사" };
 
 export interface StyleColors { wall: RGB; trim: RGB; roof: RGB; pitched: RGB; window: RGB }
 
@@ -24,6 +27,7 @@ export const STYLE_COLORS: Record<Style, StyleColors> = {
 export interface Palette {
   season: Season;
   time: TimeOfDay;
+  look: Look;
   /** 해를 향하는 단위 벡터 (월드: x 동, y 남, z 위) */
   sun: [number, number, number];
   /** 그림자 진하기 */
@@ -74,9 +78,9 @@ const CONIFERS: [RGB, RGB, RGB][] = [
   tri([28, 58, 40], [44, 82, 54], [74, 114, 78]),
 ];
 
-export function makePalette(season: Season, time: TimeOfDay): Palette {
+export function makePalette(season: Season, time: TimeOfDay, look: Look = "basic"): Palette {
   const p: Palette = {
-    season, time,
+    season, time, look,
     sun: normalize([-0.55, 0.5, 0.68]),
     shadowAlpha: 0.26,
     litWindows: 0,
@@ -165,6 +169,7 @@ export function makePalette(season: Season, time: TimeOfDay): Palette {
       p.sky = [[170, 192, 214], [226, 234, 240]];
       break;
   }
+  if (look === "real") realColors(p);
   if (time === "dusk") {
     p.sun = normalize([-0.85, 0.3, 0.3]);
     p.shadowAlpha = 0.32;
@@ -181,6 +186,57 @@ export function makePalette(season: Season, time: TimeOfDay): Palette {
   return p;
 }
 
+// 실사: 항공사진에 가까운 색. 잔디는 올리브빛으로 어둡게, 길은 아스팔트, 물은 깊은 청록.
+const REAL_GREENS: [RGB, RGB, RGB][] = [
+  tri([40, 58, 34], [66, 88, 48], [104, 126, 70]),
+  tri([44, 64, 38], [74, 98, 54], [116, 136, 78]),
+  tri([36, 54, 40], [58, 80, 52], [94, 116, 76]),
+  tri([50, 66, 34], [84, 102, 52], [130, 142, 78]),
+  tri([42, 60, 44], [64, 86, 60], [102, 124, 90]),
+  tri([52, 64, 38], [90, 100, 58], [138, 144, 88]),
+];
+// 하늘에서 본 벚꽃은 흰빛에 가까운 옅은 분홍
+const REAL_BLOSSOM: [RGB, RGB, RGB][] = [
+  tri([168, 140, 146], [214, 190, 196], [240, 228, 230]),
+  tri([176, 150, 156], [222, 202, 206], [244, 234, 236]),
+  tri([160, 136, 140], [206, 184, 190], [236, 224, 226]),
+];
+const REAL_CONIFERS: [RGB, RGB, RGB][] = [
+  tri([20, 34, 28], [36, 54, 40], [62, 82, 60]),
+  tri([24, 38, 30], [42, 60, 44], [70, 90, 64]),
+];
+
+function realColors(p: Palette): void {
+  const s = p.season;
+  p.shadowAlpha = 0.4;
+  p.lawn = s === "winter" ? [226, 230, 234] : s === "autumn" ? [124, 128, 78] : s === "summer" ? [86, 112, 58] : [98, 122, 64];
+  p.lawnLight = s === "winter" ? [238, 240, 244] : s === "autumn" ? [140, 138, 88] : [112, 134, 72];
+  p.forestFloor = s === "winter" ? [178, 184, 188] : s === "autumn" ? [78, 66, 44] : [44, 60, 36];
+  p.forestHill = s === "winter" ? [198, 204, 210] : s === "autumn" ? [98, 84, 54] : [58, 76, 44];
+  p.field = s === "winter" ? [220, 226, 230] : [74, 118, 58];
+  p.fieldLight = s === "winter" ? [232, 236, 240] : [86, 130, 66];
+  p.track = [160, 86, 66];
+  p.paving = [184, 180, 172];
+  p.plaza = [196, 190, 178];
+  p.walkway = [178, 172, 160];
+  p.road = [86, 88, 90];
+  p.roadEdge = [170, 168, 162];
+  p.arterial = [70, 72, 75];
+  p.marking = [226, 226, 218];
+  p.water = [44, 82, 92];
+  p.waterLight = [92, 130, 136];
+  p.cityGround = [150, 150, 146];
+  p.cityRoof = [[170, 168, 162], [150, 152, 154], [182, 176, 166], [132, 136, 140], [160, 150, 138]];
+  p.cityWall = [[196, 194, 188], [176, 180, 184], [200, 192, 178], [164, 168, 172], [184, 172, 158]];
+  p.parking = [96, 98, 100];
+  if (s !== "winter" && s !== "autumn") p.deciduous = REAL_GREENS;
+  if (s !== "winter") p.conifer = REAL_CONIFERS;
+  if (s === "summer") { p.blossom = REAL_GREENS; p.avenue = REAL_GREENS; }
+  if (s === "spring") { p.blossom = REAL_BLOSSOM; p.avenue = REAL_BLOSSOM; }
+  p.sky = s === "winter" ? [[176, 190, 204], [220, 226, 232]] : [[160, 186, 210], [214, 222, 228]];
+  p.haze = [196, 206, 214];
+}
+
 function normalize(v: [number, number, number]): [number, number, number] {
   const l = Math.hypot(v[0], v[1], v[2]) || 1;
   return [v[0] / l, v[1] / l, v[2] / l];
@@ -194,12 +250,22 @@ const GRADE: Record<TimeOfDay, { mul: RGB; add: RGB }> = {
 
 const clamp255 = (v: number): number => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
 
-/** 밝기 k(1 = 원래 색)를 곱하고 시간대 보정을 한 CSS 색 */
+/** 실사 모드의 채도 (1 = 그대로) */
+const REAL_SATURATION = 0.8;
+
+/** 밝기 k(1 = 원래 색)를 곱하고 시간대 보정을 한 CSS 색. 실사 모드는 채도를 조금 낮춘다. */
 export function tone(p: Palette, c: RGB, k = 1, alpha = 1): string {
   const g = GRADE[p.time];
-  const r = clamp255(c[0] * k * g.mul[0] + g.add[0]);
-  const gg = clamp255(c[1] * k * g.mul[1] + g.add[1]);
-  const b = clamp255(c[2] * k * g.mul[2] + g.add[2]);
+  let c0 = c[0], c1 = c[1], c2 = c[2];
+  if (p.look === "real") {
+    const l = 0.3 * c0 + 0.59 * c1 + 0.11 * c2;
+    c0 = l + (c0 - l) * REAL_SATURATION;
+    c1 = l + (c1 - l) * REAL_SATURATION;
+    c2 = l + (c2 - l) * REAL_SATURATION;
+  }
+  const r = clamp255(c0 * k * g.mul[0] + g.add[0]);
+  const gg = clamp255(c1 * k * g.mul[1] + g.add[1]);
+  const b = clamp255(c2 * k * g.mul[2] + g.add[2]);
   return alpha >= 1 ? `rgb(${r},${gg},${b})` : `rgba(${r},${gg},${b},${alpha})`;
 }
 
@@ -214,5 +280,7 @@ export const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t
 /** 면의 법선으로 밝기 계수를 정한다 (확산광 + 환경광). */
 export function shade(p: Palette, n: [number, number, number]): number {
   const d = n[0] * p.sun[0] + n[1] * p.sun[1] + n[2] * p.sun[2];
+  // 실사: 그늘 면을 더 어둡게 (빛 방향이 또렷하게)
+  if (p.look === "real") return 0.6 + 0.44 * Math.max(-0.45, d);
   return 0.68 + 0.36 * Math.max(-0.4, d);
 }

@@ -115,7 +115,7 @@ function paintCmd(ctx: CanvasRenderingContext2D, dl: DrawList, c: Cmd): void {
     }
     case "haze": {
       const g = ctx.createLinearGradient(0, 0, 0, c.to);
-      g.addColorStop(0, withAlpha(c.color, dl.palette.time === "night" ? 0.25 : 0.4));
+      g.addColorStop(0, withAlpha(c.color, dl.palette.time === "night" ? 0.25 : dl.palette.look === "real" ? 0.42 : 0.4));
       g.addColorStop(1, withAlpha(c.color, 0));
       ctx.fillStyle = g;
       ctx.fillRect(-10, -10, dl.width + 20, c.to + 10);
@@ -192,8 +192,15 @@ function makeCanvas(w: number, h: number): { canvas: CanvasImageSource; ctx: Can
 /** 크기 단계: 작을수록 촘촘하게 */
 const sizeStep = (r: number): number => (r < 3 ? Math.max(0.25, Math.round(r * 4) / 4) : r < 8 ? Math.round(r * 2) / 2 : Math.round(r));
 
-function treeSprite(kind: number, colors: string[], r: number, ps: number): Sprite | undefined {
-  const key = `${kind}|${colors[0]}|${colors[1]}|${colors[2]}|${r}|${ps}`;
+/** 실사 수관 모양 번호 (자리로 정해진다) */
+const REAL_SHAPES = 4;
+const shapeOf = (x: number, y: number): number => {
+  const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return Math.floor((v - Math.floor(v)) * REAL_SHAPES);
+};
+
+function treeSprite(kind: number, colors: string[], r: number, ps: number, shape = -1): Sprite | undefined {
+  const key = `${kind}|${colors[0]}|${colors[1]}|${colors[2]}|${r}|${ps}|${shape}`;
   let s = spriteCache.get(key);
   if (s) return s;
   const ox = Math.ceil(r * ps) + 1, oy = Math.ceil(r * 1.25 * ps) + 1;
@@ -204,7 +211,7 @@ function treeSprite(kind: number, colors: string[], r: number, ps: number): Spri
   c.setTransform(ps, 0, 0, ps, ox, oy);
   for (let layer = 0; layer < 3; layer++) {
     c.beginPath();
-    if (kind === 1) coniferPath(c, 0, 0, r, layer); else crownPath(c, 0, 0, r, layer);
+    if (kind === 1) coniferPath(c, 0, 0, r, layer); else if (shape >= 0) realCrownPath(c, 0, 0, r, layer, shape); else crownPath(c, 0, 0, r, layer);
     c.fillStyle = colors[layer];
     c.fill();
   }
@@ -216,6 +223,7 @@ function treeSprite(kind: number, colors: string[], r: number, ps: number): Spri
 
 function paintTrees(ctx: CanvasRenderingContext2D, dl: DrawList, d: Float32Array, n: number): void {
   const S = 6;
+  const real = dl.palette.look === "real";
   // 줄기
   ctx.beginPath();
   for (let i = 0; i < n; i++) {
@@ -224,7 +232,7 @@ function paintTrees(ctx: CanvasRenderingContext2D, dl: DrawList, d: Float32Array
     ctx.moveTo(x, y + r * 0.5);
     ctx.lineTo(x, y + trunk);
   }
-  ctx.strokeStyle = dl.palette.time === "night" ? "#1c1814" : "#5a4632";
+  ctx.strokeStyle = dl.palette.time === "night" ? "#1c1814" : real ? "#3e362c" : "#5a4632";
   ctx.lineWidth = 0.8;
   ctx.stroke();
   if (isVector(ctx)) {
@@ -242,7 +250,9 @@ function paintTrees(ctx: CanvasRenderingContext2D, dl: DrawList, d: Float32Array
         ctx.beginPath();
         for (const i of idx) {
           const x = d[i * S], y = d[i * S + 1], r = d[i * S + 2];
-          if (ci % 4 === 1) coniferPath(ctx, x, y, r, layer); else crownPath(ctx, x, y, r, layer);
+          if (ci % 4 === 1) coniferPath(ctx, x, y, r, layer);
+          else if (real) realCrownPath(ctx, x, y, r, layer, shapeOf(x, y));
+          else crownPath(ctx, x, y, r, layer);
         }
         ctx.fillStyle = colors[layer];
         ctx.fill();
@@ -258,7 +268,7 @@ function paintTrees(ctx: CanvasRenderingContext2D, dl: DrawList, d: Float32Array
     const ci = d[i * S + 3], group = d[i * S + 4];
     const colors = dl.treeColors[ci][group] ?? dl.treeColors[ci][0];
     const rq = sizeStep(r);
-    const sp = treeSprite(ci % 4, colors, rq, ps);
+    const sp = treeSprite(ci % 4, colors, rq, ps, real && ci % 4 !== 1 ? shapeOf(x, y) : -1);
     if (!sp) continue;
     const k = r / rq / ps;
     ctx.drawImage(sp.img, x - sp.ox * k, y - sp.oy * k, sp.w * k, sp.h * k);
@@ -277,6 +287,43 @@ function crownPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: numbe
     const rr = r * 0.38;
     ctx.moveTo(x - r * 0.36 + rr, y - r * 0.38);
     ctx.arc(x - r * 0.36, y - r * 0.38, rr, 0, Math.PI * 2);
+  }
+}
+
+/**
+ * 실사 활엽수 수관: 몇 개의 둥근 덩이를 겹친 울퉁불퉁한 모양. 그늘 → 기본 → 밝은 면 순서로,
+ * 밝은 면은 해가 오는 왼쪽 아래(남서)로 치우친다. shape마다 덩이 수·각도가 다르다.
+ */
+function realCrownPath(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, layer: number, shape: number): void {
+  const n = 5 + (shape % 3);
+  const rot = shape * 0.9;
+  const blob = (cx: number, cy: number, rr: number): void => { ctx.moveTo(cx + rr, cy); ctx.arc(cx, cy, rr, 0, Math.PI * 2); };
+  if (r < 1.6) {
+    // 아주 작은 나무는 덩이를 나눠 봐야 보이지 않는다
+    if (layer === 0) blob(x, y, r);
+    else if (layer === 1) blob(x - r * 0.14, y + r * 0.02, r * 0.78);
+    return;
+  }
+  if (layer === 0) {
+    blob(x, y, r * 0.62);
+    for (let i = 0; i < n; i++) {
+      const a = rot + (i / n) * Math.PI * 2;
+      blob(x + Math.cos(a) * r * 0.42, y + Math.sin(a) * r * 0.4, r * (0.5 + 0.08 * ((i + shape) % 3)));
+    }
+  } else if (layer === 1) {
+    const ox = x - r * 0.12, oy = y + r * 0.02;
+    blob(ox, oy, r * 0.5);
+    for (let i = 0; i < n; i++) {
+      const a = rot + (i / n) * Math.PI * 2;
+      blob(ox + Math.cos(a) * r * 0.34, oy + Math.sin(a) * r * 0.32, r * (0.38 + 0.06 * ((i + shape) % 3)));
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      const a = rot + (i / n) * Math.PI * 2;
+      const cx = Math.cos(a), cy = Math.sin(a);
+      if (cx > 0.3 || cy < -0.6) continue; // 해(남서) 쪽 덩이에만
+      blob(x - r * 0.14 + cx * r * 0.36, y + cy * r * 0.32, r * 0.26);
+    }
   }
 }
 

@@ -5,7 +5,7 @@ import { DEFAULTS, formatOptionsHash, parseOptionsHash, type Options } from "../
 test("옵션 → 해시 → 옵션 왕복 (이름·유형·밀도 포함)", () => {
   const o: Options = {
     seed: "봄1234|a:b", name: "한빛대학교", buildings: 30, hospital: false, season: "winter", time: "night", view: "high",
-    surround: "city", campus: "river", density: "dense",
+    surround: "city", campus: "river", density: "dense", look: "real",
   };
   assert.deepEqual({ ...DEFAULTS, ...parseOptionsHash(formatOptionsHash(o)) }, o);
   assert.deepEqual({ ...DEFAULTS, ...parseOptionsHash(formatOptionsHash(DEFAULTS)) }, DEFAULTS);
