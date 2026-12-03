@@ -30,6 +30,13 @@ jobs:
         run: npm run test:e2e
         env:
           E2E_BROWSER: webkit
+      # 시각 회귀가 실패하면 지금 그림·기준 그림·차이 그림을 내려받을 수 있게 올린다
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: visual-diff
+          path: test-results/visual/
+          if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
         with:
