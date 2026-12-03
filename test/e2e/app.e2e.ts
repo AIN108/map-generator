@@ -804,8 +804,9 @@ test("그림 스타일: 실사로 바꾸면 링크에 남고 새로고침해도 
   await ctx.close();
 });
 
-// 시각 회귀: 대표 장면을 작게 줄인 그림을 저장된 기준 그림과 비교한다 (Chromium만, 글꼴·안티에일리어싱 차이를 허용).
-// 그림을 일부러 바꿨으면 UPDATE_VISUAL=1 npm run test:e2e 로 기준 그림을 새로 쓴다.
+// 시각 회귀: 대표 장면의 지도 그림(제목·범례·이름표 등 글자 층을 모두 끈 것)을 작게 줄여 저장된 기준 그림과 비교한다 (Chromium만).
+// 글자 렌더링은 브라우저 버전마다 조금씩 달라 이 비교에서 뺀다. 실패하면 test-results/visual/에 지금 그림·기준 그림·차이 그림을 남긴다.
+// 그림을 일부러 바꿨으면 차이 그림을 확인한 뒤 UPDATE_VISUAL=1 npm run test:visual 로 기준 그림을 새로 쓴다.
 const VISUAL: [string, string][] = [
   ["basic-classic", "#seed=campus"],
   ["real-classic", "#seed=campus&look=real"],
@@ -813,48 +814,87 @@ const VISUAL: [string, string][] = [
   ["real-grid-city", "#seed=hanbit&surround=city&campus=grid&look=real"],
 ];
 const VISUAL_DIR = new URL("./visual/", import.meta.url);
-test("시각 회귀: 기본·실사 대표 장면이 기준 그림과 거의 같다", { skip: isWebKit && "WebKit은 글자 렌더링이 달라 Chromium 기준 그림과 비교하지 않는다" }, async () => {
+const VISUAL_OUT = new URL("../../test-results/visual/", import.meta.url);
+const VISUAL_W = 320, VISUAL_H = 240;
+/**
+ * 허용치: 평균 차이(0~255)와 4 넘게 다른 점의 비율(0.05% ≈ 38점). 글자를 뺀 지도 그림은 Chromium 153과 159에서 차이가 0이었다.
+ * 평균은 전체 색조 변화(실사 채도 0.8→0.86이면 약 0.6)를, 다른 점 비율은 국소 변화(평지붕 재질 한 가지의 빨강을 20 낮추면 약 1,000점)를 잡는다.
+ */
+const VISUAL_MEAN = 0.3, VISUAL_BIG = 0.0005, VISUAL_BIG_DIFF = 4;
+const png = (dataUrl: string): Buffer => Buffer.from(dataUrl.split(",")[1], "base64");
+
+test("시각 회귀: 기본·실사 대표 장면의 지도 그림이 기준 그림과 거의 같다", { skip: isWebKit && "기준 그림은 Chromium으로 만들었다" }, async () => {
+  const update = process.env.UPDATE_VISUAL === "1";
   await mkdir(VISUAL_DIR, { recursive: true });
+  const metaFile = new URL("meta.json", VISUAL_DIR);
+  const meta = existsSync(metaFile) ? JSON.parse(await readFile(metaFile, "utf8")) as { browser?: string } : {};
+  const browserNow = `${browser.browserType().name()} ${browser.version()}`;
+  const failures: string[] = [];
   for (const [name, hash] of VISUAL) {
     const { ctx, page, errors } = await open(hash);
     await page.evaluate(() => document.fonts.ready);
-    const shot = await page.evaluate(() => {
+    // 글자 층(제목·범례·건물 이름표·상징물 이름표·메모 핀)을 모두 끈다
+    for (const box of await page.locator("input[data-layer]").all()) await box.uncheck();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const shot = await page.evaluate(([w, h]) => {
       const c = document.getElementById("map") as HTMLCanvasElement;
       const s = document.createElement("canvas");
-      s.width = 320;
-      s.height = 240;
-      s.getContext("2d")!.drawImage(c, 0, 0, 320, 240);
+      s.width = w;
+      s.height = h;
+      s.getContext("2d")!.drawImage(c, 0, 0, w, h);
       return s.toDataURL("image/png");
-    });
+    }, [VISUAL_W, VISUAL_H] as const);
     const file = new URL(`${name}.png`, VISUAL_DIR);
-    if (process.env.UPDATE_VISUAL === "1" || !existsSync(file)) {
-      await writeFile(file, Buffer.from(shot.split(",")[1], "base64"));
+    if (update || !existsSync(file)) {
+      await writeFile(file, png(shot));
     } else {
       const ref = `data:image/png;base64,${(await readFile(file)).toString("base64")}`;
-      const d = await page.evaluate(async ([a, b]) => {
+      const d = await page.evaluate(async ([a, b, w, h, bigDiff]) => {
         const load = async (src: string): Promise<Uint8ClampedArray> => {
           const img = new Image();
           img.src = src;
           await img.decode();
           const c = document.createElement("canvas");
-          c.width = 320;
-          c.height = 240;
+          c.width = w;
+          c.height = h;
           const x = c.getContext("2d")!;
           x.drawImage(img, 0, 0);
-          return x.getImageData(0, 0, 320, 240).data;
+          return x.getImageData(0, 0, w, h).data;
         };
         const [p, q] = await Promise.all([load(a), load(b)]);
+        // 차이 그림: 지금 그림을 흐린 회색으로 깔고, 다른 점을 빨강(차이가 클수록 진하게)으로
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const x = c.getContext("2d")!;
+        const out = x.createImageData(w, h);
         let sum = 0, big = 0;
         for (let i = 0; i < p.length; i += 4) {
           const e = (Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2])) / 3;
           sum += e;
-          if (e > 48) big++;
+          if (e > bigDiff) big++;
+          const g = 200 + ((p[i] + p[i + 1] + p[i + 2]) / 3) * 0.2;
+          const t = e < 1 ? 0 : Math.min(1, 0.35 + e / 16); // 작은 차이도 보이게
+          out.data[i] = g + (255 - g) * t;
+          out.data[i + 1] = g * (1 - t);
+          out.data[i + 2] = g * (1 - t);
+          out.data[i + 3] = 255;
         }
-        return { mean: sum / (p.length / 4), big: big / (p.length / 4) };
-      }, [shot, ref] as const);
-      assert.ok(d.mean < 1.5 && d.big < 0.01, `${name}: 평균 차이 ${d.mean.toFixed(2)}, 크게 다른 점 ${(d.big * 100).toFixed(2)}%`);
+        x.putImageData(out, 0, 0);
+        return { mean: sum / (p.length / 4), big: big / (p.length / 4), diff: c.toDataURL("image/png") };
+      }, [shot, ref, VISUAL_W, VISUAL_H, VISUAL_BIG_DIFF] as const);
+      if (!(d.mean < VISUAL_MEAN && d.big < VISUAL_BIG)) {
+        await mkdir(VISUAL_OUT, { recursive: true });
+        await writeFile(new URL(`${name}.actual.png`, VISUAL_OUT), png(shot));
+        await writeFile(new URL(`${name}.expected.png`, VISUAL_OUT), await readFile(file));
+        await writeFile(new URL(`${name}.diff.png`, VISUAL_OUT), png(d.diff));
+        failures.push(`${name}: 평균 차이 ${d.mean.toFixed(2)} (허용 ${VISUAL_MEAN}), ${VISUAL_BIG_DIFF} 넘게 다른 점 ${(d.big * 100).toFixed(2)}% (허용 ${VISUAL_BIG * 100}%)`);
+      }
     }
     assert.deepEqual(errors, []);
     await ctx.close();
   }
+  if (update) await writeFile(metaFile, JSON.stringify({ browser: browserNow, size: [VISUAL_W, VISUAL_H], layers: "글자 층 모두 끔" }, null, 2) + "\n");
+  const versionNote = meta.browser && meta.browser !== browserNow ? `\n기준 그림은 ${meta.browser}, 지금은 ${browserNow}로 그렸습니다. 브라우저를 올린 탓일 수 있습니다.` : "";
+  assert.deepEqual(failures, [], `${failures.join("\n")}\n차이 그림: test-results/visual/*.diff.png (빨간 곳이 다른 곳). 의도한 변화면 UPDATE_VISUAL=1 npm run test:visual${versionNote}`);
 });

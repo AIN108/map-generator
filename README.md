@@ -34,7 +34,9 @@ npm run test:e2e   # 브라우저 점검 (빌드한 앱을 Playwright Chromium�
 - 한글 글꼴(Noto Sans KR·Noto Serif KR, SIL Open Font License 1.1)은 `src/fonts/`에 들어 있어 외부 글꼴 서버 없이 동작합니다. 출처·라이선스는 `src/fonts/README.md`·`src/fonts/OFL.txt`에 있습니다.
 - `npm run test:e2e`는 Playwright의 Chromium이 필요합니다 (`npx playwright install chromium`). `E2E_BROWSER=webkit npm run test:e2e`로 같은 검사를 WebKit(Safari 엔진)에서도 돌립니다 (`npx playwright install webkit`). CDP로 흉내 내는 터치 끌기·두 손가락 입력은 Chromium에서만 검사합니다. CI에서는 매번 두 브라우저를 설치해 돌립니다.
 - `test/render.test.ts`는 몇 가지 시드·보기의 그리기 목록 요약을 `test/golden/drawlist.json`과 비교합니다. 그림을 일부러 바꿨다면 `UPDATE_GOLDEN=1 npm test`로 저장값을 새로 씁니다.
-- 시각 회귀: E2E가 대표 장면 4개(기본·실사)를 320×240으로 줄여 `test/e2e/visual/*.png`와 비교합니다(Chromium만, 평균 차이 1.5/255 미만·크게 다른 점 1% 미만이면 통과). 그림을 일부러 바꿨다면 `UPDATE_VISUAL=1 npm run test:e2e`로 새로 씁니다.
+- 시각 회귀: E2E가 대표 장면 4개(기본·실사)의 **지도 그림만**(제목·범례·이름표·메모 핀 같은 글자 층을 모두 끔) 320×240으로 줄여 `test/e2e/visual/*.png`와 비교합니다(Chromium만, 평균 차이 0.3/255 미만·4 넘게 다른 점 0.05% 미만이면 통과). 글자 렌더링은 브라우저 버전마다 달라 비교에서 뺐습니다. `npm run test:visual`로 이 검사만 돌립니다.
+  - 실패하면 `test-results/visual/`에 `*.actual.png`(지금)·`*.expected.png`(기준)·`*.diff.png`(빨간 곳이 다른 곳)를 남기고, CI에서는 `visual-diff` 아티팩트로 올립니다. 기준 그림을 만든 브라우저 버전은 `test/e2e/visual/meta.json`에 있어, 버전이 다르면 실패 메시지에 함께 적습니다.
+  - 그림을 일부러 바꿨거나 브라우저를 올려 실패했다면, 먼저 차이 그림에서 바뀐 곳이 의도한 곳뿐인지 보고 `UPDATE_VISUAL=1 npm run test:visual`로 기준 그림을 새로 씁니다.
 
 ## 옵션
 
